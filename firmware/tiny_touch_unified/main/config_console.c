@@ -542,3 +542,4 @@ void config_console_start(void) {
   BaseType_t created = xTaskCreate(console_task, "console", 6144, NULL, 3, NULL);
   configASSERT(created == pdPASS);
 }
+static const int bench_edit __attribute__((unused)) = 1;
