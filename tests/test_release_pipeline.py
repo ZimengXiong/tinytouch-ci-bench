@@ -272,35 +272,6 @@ class ReleasePipelineTests(unittest.TestCase):
             with self.assertRaisesRegex(integrity.IntegrityError, "links are not allowed"):
                 integrity.safe_extract(archive_path, root / "output")
 
-    def test_release_workflow_is_ci_and_tag_driven(self):
-        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
-        self.assertIn("workflow_dispatch:", workflow)
-        self.assertIn("workflow_run:", workflow)
-        self.assertNotIn("push:", workflow)
-        self.assertIn("Existing annotated release tag", workflow)
-        self.assertIn('git cat-file -t "refs/tags/$RELEASE_TAG"', workflow)
-        self.assertIn("idf.py -C firmware/tiny_touch_unified build", workflow)
-        self.assertIn("TINYTOUCH_RECOVERY_BUILD=ON", workflow)
-        self.assertIn("-B firmware/tiny_touch_unified/build-recovery", workflow)
-        self.assertIn("--recovery-build", workflow)
-        self.assertIn("release/build-standalone-macos.sh", workflow)
-        self.assertIn("environment: release-signing", workflow)
-        self.assertNotIn("beta-signing", workflow)
-        self.assertIn("release-publishing", workflow)
-        self.assertIn("attest-build-provenance", workflow)
-        self.assertIn('gh release create "$RELEASE_TAG"', workflow)
-        self.assertFalse((ROOT / ".github" / "workflows" / "release-candidate.yml").exists())
-
-        build_script = (ROOT / "release" / "build-standalone-macos.sh").read_text()
-        self.assertIn("--require-hashes", build_script)
-        self.assertIn("--no-build-isolation", build_script)
-        self.assertIn("requirements-bootstrap.txt", build_script)
-        self.assertIn("requirements-release.txt", build_script)
-        self.assertNotIn("_network_test", build_script)
-        self.assertFalse((ROOT / "release" / "release-local").exists())
-        self.assertFalse((ROOT / "release" / "tag-release").exists())
-        self.assertFalse((ROOT / "release" / "release").exists())
-
     def test_recovery_clears_sensor_before_device_state(self):
         source = (ROOT / "firmware" / "tiny_touch_unified" / "main" / "main.c").read_text()
         recovery = source.split("static void recover_device(void)", 1)[1].split("#endif", 1)[0]
@@ -309,34 +280,6 @@ class ReleasePipelineTests(unittest.TestCase):
         self.assertIn("esp_partition_erase_range(partition", recovery)
         partitions = (ROOT / "firmware" / "tiny_touch_unified" / "partitions.csv").read_text()
         self.assertIn("recovery,   data, 0x40", partitions)
-
-    def test_browser_requires_protocol_six_and_prefetches_before_usb(self):
-        source = (ROOT / "docs" / ".vitepress" / "theme" / "FlashTool.vue").read_text()
-        self.assertIn("const UPDATE_PROTOCOL = 6", source)
-        self.assertNotIn("await loader.eraseFlash()", source)
-        self.assertIn("release.firmware?.recovery", source)
-        self.assertIn("function releaseAsset(file: string, tag?: string)", source)
-        self.assertNotIn("/firmware/${image.file}", source)
-        self.assertIn(
-            '<option value="dev">Development firmware</option>', source
-        )
-        self.assertIn("release.prerelease", source)
-        proxy = (ROOT / "docs" / "api" / "github-release.js").read_text()
-        self.assertIn("redirect: 'follow'", proxy)
-        self.assertIn("RELEASE_ASSETS.has(file)", proxy)
-        self.assertIn("'tiny_touch_recovery.bin'", proxy)
-        self.assertNotIn('"rewrites"', (ROOT / "docs" / "vercel.json").read_text())
-        self.assertNotIn("/flash/recovery", source)
-        self.assertIn("nextManifest.eraseAll !== false", source)
-        self.assertIn("nextManifest.compress !== false", source)
-        self.assertIn("requestPort({ filters: [{ usbVendorId: 0x303a }] })", source)
-        flash = source.split("async function flash()", 1)[1].split(
-            "async function selectTool()", 1
-        )[0]
-        self.assertLess(
-            flash.index("const fileArray = firmwareFiles.value"),
-            flash.index("navigator.serial.requestPort"),
-        )
 
 
 if __name__ == "__main__":

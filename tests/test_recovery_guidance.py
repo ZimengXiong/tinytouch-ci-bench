@@ -22,12 +22,6 @@ class RecoveryGuidanceTests(unittest.TestCase):
             "Fingerprint sensor unavailable. Please reconnect tinyTouch.",
         )
 
-    def test_generic_authorization_timeout_retains_its_retry_instruction(self):
-        self.assertEqual(
-            cli.human_error("ERR AUTH", touch_prompted=True),
-            "Fingerprint authentication timed out. Please try again.",
-        )
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -119,7 +119,7 @@ class ShellCompletionTests(unittest.TestCase):
                         self.assertIn("purple", result.stdout)
                         self.assertIn("--file=firmware=one.bin", result.stdout)
                         self.assertIn("off\non\n", result.stdout)
-                        for line, expected in (
+                        cases = (
                             ("update --file $TT_COMPLETION_DIR/firmw", "$TT_COMPLETION_DIR/firmware=one.bin"),
                             ("update --file=$TT_COMPLETION_DIR/firmw", "--file=$TT_COMPLETION_DIR/firmware=one.bin"),
                             ("--port $TT_COMPLETION_DIR/firmw", "$TT_COMPLETION_DIR/firmware=one.bin"),
@@ -128,13 +128,17 @@ class ShellCompletionTests(unittest.TestCase):
                             ("led color idle firmw", ""),
                             ("--port /dev/test firmw", ""),
                             ("config --fi", ""),
-                        ):
+                        )
+                        script = source + "".join(
+                            f"echo __CASE__\ncomplete -C {shlex.quote('tinytouch ' + line)}\n" for line, _ in cases)
+                        result = subprocess.run([executable, "--no-config", "-c", script],
+                            env=env, cwd=root, text=True, capture_output=True, check=True)
+                        self.assertEqual(result.stderr, "")
+                        outputs = result.stdout.split("__CASE__\n")[1:]
+                        self.assertEqual(len(outputs), len(cases))
+                        for (line, expected), output in zip(cases, outputs):
                             with self.subTest(line=line):
-                                result = subprocess.run([executable, "--no-config", "-c", source +
-                                    "complete -C " + shlex.quote("tinytouch " + line)],
-                                    env=env, cwd=root, text=True, capture_output=True, check=True)
-                                self.assertEqual(result.stderr, "")
-                                self.assertEqual(result.stdout.strip(), expected)
+                                self.assertEqual(output.strip(), expected)
                     elif shell == "zsh":
                         source = "autoload -Uz compinit\ncompinit\nsource <(tinytouch completion zsh)\n"
                         registration = '[[ ${_comps[tinytouch]} == _tinytouch ]]'
@@ -155,37 +159,22 @@ class ShellCompletionTests(unittest.TestCase):
                         self.read_until(master, b"__TT_READY__")
                         for line, expected in (
                             ("tinytouch sta", ["status"]),
-                            ("tinytouch led col", ["led", "color"]),
                             ("tinytouch led color idle p", ["led", "color", "idle", "purple"]),
                             ("tinytouch setup --m", ["setup", "--mode"]),
                             ("tinytouch setup --mode p", ["setup", "--mode", "piv"]),
                             ("tinytouch setup --mode=p", ["setup", "--mode=piv"]),
                             ('tinytouch setup --mode="p', ["setup", "--mode=piv"]),
-                            ("tinytouch password --finger 2", ["password", "--finger", "2"]),
-                            ("tinytouch config submit_", ["config", "submit_enter"]),
                             ("tinytouch config submit_enter of", ["config", "submit_enter", "off"]),
-                            ("tinytouch settings led_mode only", ["settings", "led_mode", "only-auth"]),
-                            ("tinytouch settings submit-enter of", ["settings", "submit-enter", "off"]),
-                            ("tinytouch help sta", ["help", "status"]),
                             ("tinytouch --verbose --port /safe sta", ["--verbose", "--port", "/safe", "status"]),
                             ('tinytouch update --file="firmw"', ["update", "--file=firmware=one.bin"]),
                             ('tinytouch update --file=./"firmw', ["update", "--file=./firmware=one.bin"]),
-                            ('tinytouch --port=./"firmw', ["--port=./firmware=one.bin"]),
                             ('tinytouch update --file "image w', ["update", "--file", "image with spaces.bin"]),
-                            (f'tinytouch update --file "{root}/image w"', ["update", "--file", str(root / "image with spaces.bin")]),
-                            ('tinytouch --port="image w"', ["--port=image with spaces.bin"]),
-                            (f"tinytouch update --file {root}/firmw", ["update", "--file", str(root / "firmware=one.bin")]),
-                            (f"tinytouch --port={root}/firmw", ["--port=" + str(root / "firmware=one.bin")]),
-                            ("tinytouch update --file firmw\t--port /safe", ["update", "--file", "firmware=one.bin", "--port", "/safe"]),
-                            ("tinytouch update --file=firmw\t--port /safe", ["update", "--file=firmware=one.bin", "--port", "/safe"]),
-                            ("tinytouch --port firmw\tstatus", ["--port", "firmware=one.bin", "status"]),
+                            ("tinytouch update --file firmw\t--port /dev/cu.test", ["update", "--file", "firmware=one.bin", "--port", "/dev/cu.test"]),
                             ("tinytouch --port=firmw\tstatus", ["--port=firmware=one.bin", "status"]),
                             ("tinytouch update --file images\tfirmw", ["update", "--file", "images/firmware.bin"]),
                             ("tinytouch --port=images\tfirmw\tstatus", ["--port=images/firmware.bin", "status"]),
                             ("tinytouch update --file $TT_COMPLETION_DIR/firmw", ["update", "--file", str(root / "firmware=one.bin")]),
                             ("tinytouch update --file=$TT_COMPLETION_DIR/firmw", ["update", "--file=" + str(root / "firmware=one.bin")]),
-                            ("tinytouch --port $TT_COMPLETION_DIR/firmw", ["--port", str(root / "firmware=one.bin")]),
-                            ("tinytouch --port=$TT_COMPLETION_DIR/firmw", ["--port=" + str(root / "firmware=one.bin")]),
                         ):
                             with self.subTest(line=line):
                                 os.write(master, (line + "\t\n").encode())

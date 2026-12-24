@@ -28,6 +28,9 @@ class ServiceUninstallTests(unittest.TestCase):
         self.enterContext(mock.patch.object(cli, "HELPER_SUSPEND_ACK", self.ack))
         self.enterContext(mock.patch.object(cli, "_helper_suppressed", False))
         self.enterContext(mock.patch.object(cli, "require_macos"))
+        self.clock = 0.0
+        self.enterContext(mock.patch.object(cli.time, "monotonic", side_effect=lambda: self.clock))
+        self.enterContext(mock.patch.object(cli.time, "sleep", side_effect=self.advance))
         self.enterContext(mock.patch.object(cli.os, "getuid", return_value=501))
         self.run = self.enterContext(
             mock.patch.object(
@@ -43,6 +46,9 @@ class ServiceUninstallTests(unittest.TestCase):
         self.device = self.enterContext(mock.patch.object(cli, "choose_port"))
         self.credentials = self.enterContext(mock.patch.object(cli, "keychain_delete"))
         self.args = cli.parser().parse_args(["uninstall"])
+
+    def advance(self, seconds):
+        self.clock += seconds
 
     def test_removal_stops_service_and_preserves_saved_data(self):
         saved = self.root / "saved-devices.json"
