@@ -17,9 +17,11 @@ jobs:
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       firmware: ${{ steps.areas.outputs.firmware }}
       cli: ${{ steps.areas.outputs.cli }}
+      docs: ${{ steps.areas.outputs.docs }}
       product: ${{ steps.areas.outputs.product }}
       version: ${{ steps.areas.outputs.version }}
     steps:
@@ -35,14 +37,14 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            printf 'firmware=true\ncli=true\nproduct=false\nversion=true\n' \
+            printf 'firmware=true\ncli=true\ndocs=true\nproduct=false\nversion=true\n' \
               >> "$GITHUB_OUTPUT"
             exit 0
           fi
           base="$BEFORE_SHA"
           [[ "$GITHUB_EVENT_NAME" == pull_request ]] && base="$BASE_SHA"
           if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
-            printf 'firmware=true\ncli=true\nproduct=false\nversion=true\n' \
+            printf 'firmware=true\ncli=true\ndocs=true\nproduct=false\nversion=true\n' \
               >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -58,10 +60,16 @@ jobs:
             macos tests VERSION release/build-standalone-macos.sh \
             release/check-python-runtime.py release/install.sh \
             release/release_integrity.py release/check-version.py \
-            .github/workflows/ci.yml; then
+            .github/workflows/ci.yml .github/workflows/release.yml; then
             echo "cli=false" >> "$GITHUB_OUTPUT"
           else
             echo "cli=true" >> "$GITHUB_OUTPUT"
+          fi
+          if git diff --quiet "$base" "$GITHUB_SHA" -- \
+            docs .github/workflows/ci.yml; then
+            echo "docs=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs=true" >> "$GITHUB_OUTPUT"
           fi
           if git diff --quiet "$base" "$GITHUB_SHA" -- firmware macos release; then
             echo "product=false" >> "$GITHUB_OUTPUT"
@@ -74,10 +82,22 @@ jobs:
             echo "version=true" >> "$GITHUB_OUTPUT"
           fi
 
+  version:
+    name: Check version bump
+    needs: changes
+    if: needs.changes.outputs.product == 'true' && needs.changes.outputs.version != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "Firmware, CLI, and release changes must update VERSION." >&2
+          exit 1
+
   firmware:
     needs: changes
     if: needs.changes.outputs.firmware == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     container: espressif/idf:release-v5.3@sha256:0143924cb07c717befe27547896f53b74ffe7c3e856fe0d19c0391ec22dc2222
     defaults:
       run:
@@ -86,18 +106,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .ccache
+          key: ccache-idf-5.3-${{ hashFiles('firmware/**', 'VERSION') }}
+          restore-keys: ccache-idf-5.3-
       - name: Create ephemeral firmware signing key
         run: |
           source /opt/esp/idf/export.sh
           espsecure.py generate_signing_key --version 2 \
             firmware/tiny_touch_unified/secure_boot_signing_key.pem >/dev/null
       - name: Build factory and recovery firmware
+        env:
+          CCACHE_NOHASHDIR: "1"
+          CCACHE_MAXSIZE: 500M
         run: |
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache" CCACHE_BASEDIR="$GITHUB_WORKSPACE"
           source /opt/esp/idf/export.sh
           idf.py -C firmware/tiny_touch_unified build
           idf.py -C firmware/tiny_touch_unified \
             -B firmware/tiny_touch_unified/build-recovery \
             -D TINYTOUCH_RECOVERY_BUILD=ON build
+          ccache --show-stats
       - name: Assemble and verify firmware artifacts
         run: |
           source /opt/esp/idf/export.sh
@@ -131,6 +161,7 @@ jobs:
             expected_arch: x86_64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -140,9 +171,17 @@ jobs:
           python-version: "3.13"
           architecture: ${{ matrix.architecture }}
       - name: Install Fish for completion tests
+        if: matrix.architecture == 'arm64'
+        timeout-minutes: 3
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: brew install fish
       - name: Test CLI and HID protocol
         run: |
+          python -m venv .venv-release
+          export PATH="$PWD/.venv-release/bin:$PATH"
           python -m pip install --require-hashes -r macos/requirements-bootstrap.txt
           python -m pip install --no-build-isolation --require-hashes \
             -r macos/requirements-release.txt
@@ -176,7 +215,10 @@ jobs:
           path: dist/tinytouch.tar.gz
 
   docs:
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: docs
@@ -194,23 +236,20 @@ jobs:
 
   complete:
     name: CI
-    if: always()
-    needs: [changes, firmware, macos-cli, docs]
+    if: ${{ !cancelled() }}
+    needs: [changes, version, firmware, macos-cli, docs]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           FIRMWARE_RESULT: ${{ needs.firmware.result }}
           MACOS_RESULT: ${{ needs.macos-cli.result }}
           DOCS_RESULT: ${{ needs.docs.result }}
-          PRODUCT_CHANGED: ${{ needs.changes.outputs.product }}
-          VERSION_CHANGED: ${{ needs.changes.outputs.version }}
+          VERSION_RESULT: ${{ needs.version.result }}
         run: |
           test "$CHANGES_RESULT" = success
           [[ "$FIRMWARE_RESULT" == success || "$FIRMWARE_RESULT" == skipped ]]
           [[ "$MACOS_RESULT" == success || "$MACOS_RESULT" == skipped ]]
-          test "$DOCS_RESULT" = success
-          if [[ "$PRODUCT_CHANGED" == true && "$VERSION_CHANGED" != true ]]; then
-            echo "Firmware, CLI, and release changes must update VERSION." >&2
-            exit 1
-          fi
+          [[ "$DOCS_RESULT" == success || "$DOCS_RESULT" == skipped ]]
+          test "$VERSION_RESULT" = skipped
