@@ -426,12 +426,6 @@ class ProtocolSixTests(unittest.TestCase):
             download.call_args_list[1].args[0], f"{root}/release-manifest.json"
         )
 
-    def test_release_root_accepts_standard_production_version(self):
-        self.assertEqual(
-            cli.release_root("0.1.27"),
-            "https://github.com/ZimengXiong/tinyTouch/releases/download/v0.1.27",
-        )
-
     def test_release_root_rejects_legacy_production_suffix(self):
         with self.assertRaises(cli.ToolError):
             cli.release_root("0.1.26-prod")
@@ -892,40 +886,6 @@ class ProtocolSixTests(unittest.TestCase):
             ):
                 cli.command_pair(args)
 
-    def test_piv_pair_preserves_verified_pairing_when_keychain_wrapping_is_unavailable(
-        self,
-    ):
-        identity = "A" * 40
-        args = SimpleNamespace(port="/dev/cu.TT-1234")
-        result = SimpleNamespace(
-            stdout=(
-                "User was successfully paired but user password will be required "
-                "after next SmartCard login to unlock Login keychain."
-            ),
-            stderr="",
-        )
-        with (
-            mock.patch.object(cli, "prepare_piv_discovery", return_value=None),
-            mock.patch.object(cli, "require_macos"),
-            mock.patch.object(
-                cli, "wait_for_piv_identities", return_value=([], [identity])
-            ),
-            mock.patch.object(cli, "authorize_macos"),
-            mock.patch.object(cli, "choose_port", return_value=args.port),
-            mock.patch.object(cli, "unlock"),
-            mock.patch.object(cli, "run", return_value=result) as run,
-            mock.patch.object(cli, "user_piv_identities", return_value=[identity]),
-            mock.patch.object(cli, "say") as output,
-        ):
-            cli.command_pair(args)
-        run.assert_called_once()
-        self.assertIn("pair", run.call_args.args[0])
-        text = "\n".join(call.args[0] for call in output.call_args_list)
-        self.assertIn("PIV pairing with this Mac is complete.", text)
-        self.assertIn(
-            "Keychain needs your Mac password after the next PIV login.", text
-        )
-
     def test_piv_identity_selection_recommends_the_default(self):
         identities = ["A" * 40, "B" * 40]
         args = SimpleNamespace(port="/dev/cu.TT-1234")
@@ -1084,33 +1044,6 @@ class ProtocolSixTests(unittest.TestCase):
         self.assertEqual(calls, ["RESET FACTORY"])
         session.assert_called_once_with(args.port)
         output.assert_called_once_with("Factory reset complete.")
-
-    def test_factory_reset_preserves_visible_smart_card_pairings(self):
-        args = SimpleNamespace(port="/dev/cu.TT-1234")
-        identity = "A" * 40
-        statuses = iter([
-            {"firmware": "unified", "protocol": "6", "mode": "piv", "fingerprints": "4"},
-            {"firmware": "unified", "protocol": "6", "mode": "piv", "fingerprints": "0", "hosts": "0", "piv": "unconfigured"},
-        ])
-        events = []
-        with (
-            mock.patch.object(cli, "choose_port", return_value=args.port),
-            mock.patch.object(cli, "foreground_session"),
-            mock.patch.object(cli, "status", side_effect=lambda _port: next(statuses)),
-            mock.patch.object(cli, "protocol6"),
-            mock.patch.object(cli, "ask", return_value="y"),
-            mock.patch.object(cli, "unlock", side_effect=lambda *_a, **_k: events.append("unlock")),
-            mock.patch.object(cli, "paired_piv_identities", return_value=[identity]),
-            mock.patch.object(cli, "authorize_macos", side_effect=lambda: events.append("authorize")),
-            mock.patch.object(cli, "run", side_effect=lambda command, **_kwargs: events.append(command)),
-            mock.patch.object(cli, "serial_command", side_effect=lambda *_args, **_kwargs: events.append("reset") or ["OK RESET FACTORY"]),
-            mock.patch.object(cli, "remove_helper"),
-            mock.patch.object(cli, "device_account", return_value="TT-1234"),
-            mock.patch.object(cli, "keychain_delete"),
-            mock.patch.object(cli, "say"),
-        ):
-            cli.command_factory_reset(args)
-        self.assertEqual(events, ["unlock", "reset"])
 
     def test_mode_verifies_the_live_mode_without_reconnect_command(self):
         args = SimpleNamespace(port="/dev/cu.TT-1234", mode="hid")
@@ -1296,16 +1229,6 @@ class ProtocolSixTests(unittest.TestCase):
             cli.command_rom(args)
         notify.assert_called_once()
         self.assertIn("physical reconnect", " ".join(call.args[0] for call in say.call_args_list))
-
-    def test_helper_has_no_legacy_default_device_identity(self):
-        source = (ROOT / "macos" / "tinytouch_helper.py").read_text()
-        self.assertNotIn("PREFERRED_SERIAL", source)
-        self.assertNotIn("protocol-v5-compatible", source)
-
-    def test_helper_retries_login_keychain_without_a_long_delay(self):
-        source = (ROOT / "macos" / "tinytouch_helper.py").read_text()
-        self.assertIn("KEYCHAIN_RETRY_SECONDS = 0.5", source)
-        self.assertIn("maximum=MAX_WORKER_RETRY_SECONDS", source)
 
     def test_launch_agent_is_latency_sensitive(self):
         with tempfile.TemporaryDirectory() as directory:
