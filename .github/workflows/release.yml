@@ -23,6 +23,7 @@ jobs:
   validate:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       commit: ${{ steps.release.outputs.commit }}
       tag: ${{ steps.release.outputs.tag }}
@@ -63,6 +64,7 @@ jobs:
     needs: validate
     if: needs.validate.outputs.release == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: release-signing
     container: espressif/idf:release-v5.3@sha256:0143924cb07c717befe27547896f53b74ffe7c3e856fe0d19c0391ec22dc2222
     defaults:
@@ -125,6 +127,7 @@ jobs:
             expected_arch: x86_64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     environment: release-signing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -192,6 +195,7 @@ jobs:
     needs: [validate, firmware, cli]
     if: needs.validate.outputs.release == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: release-publishing
     permissions:
       contents: write
